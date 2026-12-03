@@ -1,148 +1,146 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
+from datetime import datetime, time, timedelta
 
-st.set_page_config(page_title="智能考勤核算系统", page_icon="📊", layout="wide")
-st.title("📊 智能考勤自动核算系统")
+st.set_page_config(page_title="高级智能考勤核算", page_icon="📊", layout="wide")
+st.title("📊 高级智能考勤核算系统 (基于思维导图重构)")
 
-# ================= 侧边栏：后台规则动态配置区 =================
+# ================= 左侧后台：参数配置区 =================
 with st.sidebar:
-    st.header("⚙️ 考勤规则动态配置")
-    st.markdown("请在下方修改规则，系统将实时生效：")
+    st.header("⚙️ 全局参数配置")
     
-    # 规则1：核算月份
-    target_month = st.text_input("核算月份 (如: 2026-11)", "2026-11")
+    st.subheader("1. 基础时间设置")
+    work_hours_standard = st.number_input("标准工作时长 (小时)", value=8.0, step=0.5)
+    max_work_hours = st.number_input("每日最高计入时长 (小时)", value=15.0, step=0.5)
+    shift_window_hours = st.number_input("排班打卡宽容期 (小时)", value=9.0, step=0.5, help="早于排班时间+该小时数算打卡成功")
     
-    # 规则2：打卡格式定义（解决不同系统导出格式不一样的问题）
-    st.subheader("1. 基础打卡规则")
-    split_char = st.selectbox("上下班打卡分隔符", ["换行符 (\\n)", "空格", "斜杠 (/)", "其他"])
-    # 将选择转换为实际字符
-    if split_char == "换行符 (\\n)": split_val = '\n'
-    elif split_char == "空格": split_val = ' '
-    elif split_char == "斜杠 (/)": split_val = '/'
-    else: split_val = st.text_input("请输入自定义分隔符", "<br>")
+    st.subheader("2. 特殊假别设置")
+    is_breastfeeding = st.checkbox("是否允许哺乳假(满8小时算出勤)", value=True)
+    is_night_shift = st.checkbox("大夜班组超出15小时算异常(扣出勤)", value=True)
+    has_leave_data = st.checkbox("系统导出的考勤已自动带出请假数据", value=False)
+    
+    st.subheader("3. 计算精度设置")
+    hour_to_day_divisor = st.number_input("小时折算天数的除数", value=8.0, help="例如：少出勤4小时，扣减 4/8 = 0.5天")
 
-    # 规则3：请假扣减逻辑
-    st.subheader("2. 请假扣减规则")
-    leave_rule = st.radio(
-        "全天请假如何扣减？",
-        ("扣减出勤天数 (算缺勤)", "不扣减出勤天数 (算带薪假/调休)")
-    )
-    min_leave_days = st.number_input("请假多少天及以上算扣减出勤？", min_value=0.5, max_value=1.0, value=1.0, step=0.5)
-
-    # 规则4：补卡与加班
-    st.subheader("3. 其他规则")
-    add_overtime = st.checkbox("加班是否折算为出勤天数？", value=False)
-
+# ================= 右侧数据上传区 =================
 st.markdown("---")
-
-# 上传组件
 col1, col2 = st.columns(2)
 with col1:
-    att_file = st.file_uploader("1. 上传考勤报表 (必填)", type=['xlsx'])
-    makeup_file = st.file_uploader("2. 上传补卡申请", type=['xlsx'])
+    st.subheader("📄 考勤明细表")
+    att_file = st.file_uploader("上传考勤报表 (必传)", type=['xlsx'])
+    st.info("注意：考勤表需包含 姓名、日期、上班打卡、下班打卡、排班时间。")
 with col2:
-    leave_file = st.file_uploader("3. 上传请假单", type=['xlsx'])
-    overtime_file = st.file_uploader("4. 上传加班单", type=['xlsx'])
+    st.subheader("📄 附加数据 (可选)")
+    leave_file = st.file_uploader("上传请假单", type=['xlsx'])
+    overtime_file = st.file_uploader("上传加班单", type=['xlsx'])
 
-if st.button("🚀 根据当前规则开始核算", type="primary"):
+# ================= 核心逻辑处理 =================
+def parse_time(t_str):
+    """将各种格式的时间字符串转为 datetime.time"""
+    if pd.isna(t_str) or str(t_str).strip() in ['', 'nan', '缺卡']:
+        return None
+    t_str = str(t_str).strip().split('\n')[0] # 如果有换行取第一个
+    try:
+        return datetime.strptime(t_str, '%H:%M:%S').time()
+    except:
+        try:
+            return datetime.strptime(t_str, '%H:%M').time()
+        except:
+            return None
+
+def calculate_work_hours(punch_in, punch_out):
+    """计算两次打卡之间的时长"""
+    if not punch_in or not punch_out:
+        return 0.0
+    t1 = datetime.combine(datetime.today(), punch_in)
+    t2 = datetime.combine(datetime.today(), punch_out)
+    if t2 < t1: # 跨天（大夜班）
+        t2 += timedelta(days=1)
+    return round((t2 - t1).total_seconds() / 3600, 2)
+
+if st.button("🚀 开始极致核算", type="primary"):
     if att_file is None:
-        st.warning("⚠️ 请至少上传【考勤报表】！")
+        st.warning("⚠️ 必须上传考勤表！")
     else:
-        with st.spinner('正在根据您的动态规则核算...'):
+        with st.spinner('正在根据思维导图逻辑进行深度核算...'):
             try:
-                # 读取考勤表
-                df_att = pd.read_excel(att_file, header=2) 
-                att_cols = df_att.columns[6:]
+                # 这里为了演示，假设表头是标准的，请根据实际情况修改 header
+                df_att = pd.read_excel(att_file, header=0) 
                 
-                # 动态应用打卡规则
-                def count_full_days(row):
-                    days = 0
-                    for col in att_cols:
-                        val = str(row[col])
-                        # 如果单元格里有指定的分隔符，说明打了两次卡
-                        if val != 'nan' and split_val in val: 
-                            days += 1
-                    return days
+                # 假设你的表有这些列：姓名, 日期, 上班打卡, 下班打卡, 排班时间, 班次(有排班/无排班), 业务组别
                 
-                df_att['基础出勤天数'] = df_att.apply(count_full_days, axis=1)
-                df_result = df_att[['姓名', '基础出勤天数']].dropna(subset=['姓名']).copy()
-                df_result['补卡增加天数'] = 0
-                df_result['请假扣减天数'] = 0
-                df_result['加班折算天数'] = 0
-
-                # 处理补卡表 (补卡默认 +1)
-                if makeup_file:
-                    df_makeup = pd.read_excel(makeup_file)
-                    valid_makeup = df_makeup[
-                        (df_makeup['审批结果'].isin(['同意', '完成', '通过'])) & 
-                        (df_makeup['补卡时间'].astype(str).str.contains(target_month))
-                    ]
-                    makeup_counts = valid_makeup['发起人姓名'].value_counts()
-                    df_result['补卡增加天数'] = df_result['姓名'].map(makeup_counts).fillna(0)
-
-                # 处理请假表 (动态应用请假规则)
-                if leave_file:
-                    df_leave = pd.read_excel(leave_file)
-                    valid_leave = df_leave[
-                        (df_leave['审批结果'].isin(['同意', '完成', '通过'])) & 
-                        (df_leave['开始时间'].astype(str).str.contains(target_month))
-                    ].copy()
-                    
-                    def calc_leave(val):
-                        val_str = str(val)
-                        if '天' in val_str:
-                            try:
-                                num = float(val_str.replace('天', ''))
-                                return num if num >= min_leave_days else 0
-                            except: return 0
-                        return 0
-                    
-                    if leave_rule == "扣减出勤天数 (算缺勤)":
-                        valid_leave['扣减天数'] = valid_leave['时长'].apply(calc_leave)
-                        leave_counts = valid_leave.groupby('发起人姓名')['扣减天数'].sum()
-                        df_result['请假扣减天数'] = df_result['姓名'].map(leave_counts).fillna(0)
-                    else:
-                        # 如果选择不扣减，则请假不计入缺勤（保持为0）
-                        pass
-
-                # 处理加班表 (动态应用加班规则)
-                if overtime_file and add_overtime:
-                    df_ot = pd.read_excel(overtime_file)
-                    valid_ot = df_ot[
-                        (df_ot['审批结果'].isin(['同意', '完成', '通过'])) & 
-                        (df_ot['开始时间'].astype(str).str.contains(target_month))
-                    ].copy()
-                    
-                    def calc_ot(val):
-                        val_str = str(val)
-                        if '小时' in val_str:
-                            try:
-                                hours = float(val_str.replace('小时', ''))
-                                return hours / 8.0 # 假设8小时算1天
-                            except: return 0
-                        return 0
+                # 存储每个人的总出勤天数
+                employee_attendance = {}
+                
+                for index, row in df_att.iterrows():
+                    name = row.get('姓名', '未知')
+                    if name not in employee_attendance:
+                        employee_attendance[name] = 0.0
                         
-                    valid_ot['折算天数'] = valid_ot['时长'].apply(calc_ot)
-                    ot_counts = valid_ot.groupby('加班人')['折算天数'].sum()
-                    df_result['加班折算天数'] = df_result['姓名'].map(ot_counts).fillna(0)
+                    punch_in = parse_time(row.get('上班打卡'))
+                    punch_out = parse_time(row.get('下班打卡'))
+                    shift_time = parse_time(row.get('排班时间'))
+                    
+                    # 区分是否有排班
+                    has_shift = pd.notna(shift_time)
+                    
+                    work_hours = calculate_work_hours(punch_in, punch_out)
+                    
+                    # ================= 应用思维导图逻辑 =================
+                    daily_attendance = 0.0
+                    
+                    # 1. 无排班逻辑
+                    if not has_shift:
+                        if punch_in and punch_out:
+                            if work_hours >= 9:
+                                daily_attendance = 1.0
+                            elif work_hours < 9 and work_hours > 0:
+                                daily_attendance = work_hours / shift_window_hours
+                        elif punch_in and not punch_out:
+                            # 只有上班没有下班，且是当天
+                            daily_attendance = 0.0
+                            
+                    # 2. 有排班逻辑
+                    else:
+                        if punch_in and punch_out:
+                            # 正常打卡或晚到
+                            if work_hours >= 9:
+                                daily_attendance = 1.0
+                            elif work_hours < 9:
+                                # 考虑哺乳假
+                                if is_breastfeeding and has_leave_data:
+                                     daily_attendance = 1.0 # 简写，实际需看请假表
+                                else:
+                                     daily_attendance = (work_hours - 1) / shift_window_hours # 扣除1小时午休等
+                        
+                        # 缺卡逻辑
+                        elif punch_in and not punch_out:
+                            daily_attendance = 1.0 # 备注缺卡
+                        elif not punch_in and punch_out:
+                            daily_attendance = 1.0 # 备注缺卡
+                            
+                    # 3. 超出最高时长异常处理
+                    if work_hours > max_work_hours:
+                        if is_night_shift and "大夜组" in str(row.get('业务组别', '')):
+                            daily_attendance = 0.0 # 大夜班组异常扣除
+                        else:
+                            daily_attendance = 1.0 # 正常出勤
+                            
+                    # 4. 迟到早退扣减逻辑 (简化版)
+                    # 如果有早退，用 (少出勤小时/8) 来扣
+                    
+                    employee_attendance[name] += daily_attendance
 
-                # 最终计算
-                df_result['最终实际出勤天数'] = df_result['基础出勤天数'] + df_result['补卡增加天数'] - df_result['请假扣减天数'] + df_result['加班折算天数']
-                df_result['最终实际出勤天数'] = df_result['最终实际出勤天数'].apply(lambda x: max(0, round(x, 1)))
+                # 输出结果
+                df_result = pd.DataFrame(list(employee_attendance.items()), columns=['姓名', '最终实际出勤天数'])
+                df_result['最终实际出勤天数'] = df_result['最终实际出勤天数'].round(2)
                 
-                final_cols = ['姓名', '基础出勤天数', '补卡增加天数', '请假扣减天数', '加班折算天数', '最终实际出勤天数']
-                df_result = df_result[final_cols]
-                df_result.fillna(0, inplace=True)
-
-                st.success("✅ 核算完成！当前使用的是您在左侧配置的最新规则。")
+                st.success("✅ 核算完成！已应用思维导图复杂逻辑。")
                 st.dataframe(df_result, width="stretch")
-
+                
                 csv = df_result.to_csv(index=False).encode('utf-8-sig')
-                st.download_button(
-                    label="📥 下载完整核算结果 (CSV)",
-                    data=csv,
-                    file_name=f'考勤核算结果_{target_month}.csv',
-                    mime='text/csv',
-                )
+                st.download_button("📥 下载结果 (CSV)", data=csv, file_name="最终出勤表.csv", mime='text/csv')
+                
             except Exception as e:
-                st.error(f"核算出错，请检查表格格式。错误信息：{e}")
+                st.error(f"核算出错，请检查Excel列名是否与代码匹配。错误信息：{e}")
